@@ -3,7 +3,7 @@ import { ArrowLeftRight } from 'lucide-react';
 import ToolLayout from '@components/layout/ToolLayout';
 import SegmentedControl from '@components/ui/SegmentedControl';
 import Button from '@components/ui/Button';
-import { EditorPanel, OutputPanel, SplitPane, Toolbar, ToolbarSpacer } from '@components/workspace';
+import { EditorPanel, OutputPanel, SplitPane, Toolbar, ToolbarSpacer, UseAsInputButton } from '@components/workspace';
 import { compressGzip, decompressGzip } from '@lib/gzip-utils';
 import { formatBytes } from '@lib/image-utils';
 import { opt } from '@lib/url-state';
@@ -59,6 +59,7 @@ export default function GzipConverterPage() {
       </Toolbar>
       <SplitPane
         storageKey="gzip"
+        gutterAction={<UseAsInputButton onClick={() => setInput(output)} disabled={!output || !!error} />}
         left={
           <EditorPanel
             label={compress ? 'Text' : 'Base64 gzip'}
@@ -77,7 +78,6 @@ export default function GzipConverterPage() {
             errorTitle={compress ? 'Could not compress' : 'Could not decompress'}
             status={ratio}
             downloadName={compress ? 'compressed.b64.txt' : 'decompressed.txt'}
-            onUseAsInput={() => setInput(output)}
             className="flex-1"
           />
         }

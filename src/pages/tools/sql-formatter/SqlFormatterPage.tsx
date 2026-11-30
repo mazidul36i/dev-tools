@@ -2,7 +2,7 @@ import { useDeferredValue, useMemo, useState } from 'react';
 import ToolLayout from '@components/layout/ToolLayout';
 import Checkbox from '@components/ui/Checkbox';
 import SegmentedControl from '@components/ui/SegmentedControl';
-import { EditorPanel, OutputPanel, SplitPane, Toolbar, ToolbarDivider, ToolbarSelect } from '@components/workspace';
+import { EditorPanel, OutputPanel, SplitPane, Toolbar, ToolbarDivider, ToolbarSelect, UseAsInputButton } from '@components/workspace';
 import { opt } from '@lib/url-state';
 import useUrlOptions from '@hooks/useUrlOptions';
 import { useShareInput } from '@hooks/useShareInput';
@@ -81,6 +81,7 @@ export default function SqlFormatterPage() {
       </Toolbar>
       <SplitPane
         storageKey="sql-formatter"
+        gutterAction={<UseAsInputButton onClick={() => setInput(output)} disabled={!output || !!error} />}
         left={<EditorPanel label="SQL" value={input} onChange={setInput} placeholder="Paste SQL here…" sample={SAMPLE} fileAccept=".sql,text/plain" className="flex-1" textareaClassName="[tab-size:4]" />}
         right={
           <OutputPanel
@@ -91,7 +92,6 @@ export default function SqlFormatterPage() {
             placeholder="Formatted SQL appears here"
             downloadName="query.sql"
             downloadMime="application/sql"
-            onUseAsInput={() => setInput(output)}
             className="flex-1"
             textareaClassName="[tab-size:4]"
           />

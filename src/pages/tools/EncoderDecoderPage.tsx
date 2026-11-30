@@ -4,7 +4,7 @@ import ToolLayout from '@components/layout/ToolLayout';
 import Checkbox from '@components/ui/Checkbox';
 import SegmentedControl from '@components/ui/SegmentedControl';
 import Button from '@components/ui/Button';
-import { EditorPanel, OutputPanel, SplitPane, Toolbar, ToolbarDivider, ToolbarSpacer } from '@components/workspace';
+import { EditorPanel, OutputPanel, SplitPane, Toolbar, ToolbarDivider, ToolbarSpacer, UseAsInputButton } from '@components/workspace';
 import * as enc from '@lib/encoder-utils';
 import { opt } from '@lib/url-state';
 import useUrlOptions from '@hooks/useUrlOptions';
@@ -97,6 +97,7 @@ export default function EncoderDecoderPage() {
       </Toolbar>
       <SplitPane
         storageKey="encoder-decoder"
+        gutterAction={<UseAsInputButton onClick={() => setInput(output)} disabled={!output || !!error} />}
         left={
           <EditorPanel
             label={encoding ? 'Text' : `${modeLabels[o.mode]} input`}
@@ -115,7 +116,6 @@ export default function EncoderDecoderPage() {
             errorTitle={`Could not ${o.dir} this input`}
             placeholder="Result appears here"
             downloadName={`${encoding ? 'encoded' : 'decoded'}.${encoding ? extensions[o.mode] : 'txt'}`}
-            onUseAsInput={() => setInput(output)}
             className="flex-1"
           />
         }

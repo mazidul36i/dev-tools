@@ -1,20 +1,17 @@
 import { useState, useCallback, useMemo, useRef, useEffect, useDeferredValue, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import { Search, X, ChevronUp, ChevronDown, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
+import { Search, X, ChevronUp, ChevronDown, ChevronsDownUp, ChevronsUpDown, Braces, Minimize2, Quote, Layers, ArrowRightLeft, type LucideIcon } from 'lucide-react';
 import ToolLayout from '@components/layout/ToolLayout';
-import Checkbox from '@components/ui/Checkbox';
 import SegmentedControl from '@components/ui/SegmentedControl';
-import { EditorPanel, OutputPanel, SplitPane, Toolbar, ToolbarDivider, ToolbarSelect, ToolbarSpacer } from '@components/workspace';
-import JsonTreeView from './JsonTreeView';
-import HighlightedOutput from './HighlightedOutput';
-import { formatJSON, minifyJSON, stringifyJSON, parseStringifiedJSON, parseDtoString } from '@lib/json-utils';
+import Switch from '@components/ui/Switch';
+import { EditorPanel, OutputPanel, SplitPane, Toolbar, ToolbarDivider, ToolbarSelect, ToolbarSpacer, UseAsInputButton } from '@components/workspace';
+import JsonCodeView, { type FoldSignal } from './JsonCodeView';
+import { JSON_MODES, transformJson, type JsonMode } from '@lib/json-utils';
+import { buildJsonLines, findMatches, type JsonLine } from '@lib/json-lines';
 import { opt } from '@lib/url-state';
 import useUrlOptions from '@hooks/useUrlOptions';
 import { useShareInput } from '@hooks/useShareInput';
 
-const MODES = ['format', 'minify', 'stringify', 'parse', 'dto'] as const;
-type Mode = (typeof MODES)[number];
-
-const modeLabels: Record<Mode, string> = {
+const modeLabels: Record<JsonMode, string> = {
   format: 'Format',
   minify: 'Minify',
   stringify: 'Stringify',
@@ -22,7 +19,23 @@ const modeLabels: Record<Mode, string> = {
   dto: 'DTO → JSON',
 };
 
-const placeholders: Record<Mode, string> = {
+const modeIcons: Record<JsonMode, LucideIcon> = {
+  format: Braces,
+  minify: Minimize2,
+  stringify: Quote,
+  parse: Layers,
+  dto: ArrowRightLeft,
+};
+
+const outputLabels: Record<JsonMode, string> = {
+  format: 'Formatted JSON',
+  minify: 'Minified JSON',
+  stringify: 'Escaped string',
+  parse: 'Parsed JSON',
+  dto: 'JSON',
+};
+
+const placeholders: Record<JsonMode, string> = {
   format: '{"example":{"property":"value","numbers":[1,2,3]}}',
   minify: '{\n  "example": "value",\n  "numbers": [1, 2, 3]\n}',
   stringify: '{\n  "example": "value"\n}',
@@ -33,98 +46,44 @@ const placeholders: Record<Mode, string> = {
 const SAMPLE = '{"id":42,"name":"DevTools","active":true,"tags":["json","format"],"owner":{"login":"octo","plan":null},"stats":{"stars":1280,"ratio":0.97}}';
 
 const schema = {
-  mode: opt.oneOf(MODES, 'format'),
+  mode: opt.oneOf(JSON_MODES, 'format'),
   indent: opt.oneOf(['2', '4', 'tab'] as const, '2'),
-  view: opt.oneOf(['text', 'tree'] as const, 'text'),
+  sort: opt.bool(false),
+  hl: opt.bool(true),
+  wrap: opt.bool(false),
   strip: opt.bool(true),
   detect: opt.bool(true),
 };
 
-interface Result {
-  output: string;
-  parsed: unknown;
-  error: string | null;
-}
+/** Modes whose output is pretty-printed (indent applies, blocks fold, values can be copied). */
+const PRETTY: ReadonlySet<JsonMode> = new Set(['format', 'parse', 'dto']);
 
-function run(mode: Mode, input: string, o: { indent: string; strip: boolean; detect: boolean }): Result {
-  const text = input.trim();
-  if (!text) return { output: '', parsed: null, error: null };
-  try {
-    switch (mode) {
-      case 'format': {
-        const obj = JSON.parse(text);
-        return { output: formatJSON(obj, o.indent), parsed: obj, error: null };
-      }
-      case 'minify':
-        return { output: minifyJSON(text), parsed: null, error: null };
-      case 'stringify':
-        return { output: stringifyJSON(text), parsed: null, error: null };
-      case 'parse': {
-        const out = parseStringifiedJSON(text);
-        return { output: out, parsed: JSON.parse(out), error: null };
-      }
-      case 'dto': {
-        const obj = parseDtoString(text, o.detect, o.strip);
-        return { output: JSON.stringify(obj, null, 2), parsed: obj, error: null };
-      }
-    }
-  } catch (e) {
-    return { output: '', parsed: null, error: e instanceof Error ? e.message : String(e) };
+/** "object · 6 keys" style summary of the formatted root value. */
+function describeRoot(lines: JsonLine[]): string | null {
+  const root = lines[0];
+  if (!root) return null;
+  if (root.opener) {
+    const n = root.childCount;
+    return root.opener === '{' ? `object · ${n} ${n === 1 ? 'key' : 'keys'}` : `array · ${n} ${n === 1 ? 'item' : 'items'}`;
   }
-}
-
-/** Count search matches across all keys and values in JSON data (mirrors tree render order). */
-function countJsonMatches(data: unknown, search: string, parentKey: string | number | null = null): number {
-  if (!search) return 0;
-  const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(escaped, 'gi');
-  let count = 0;
-  const dataIsObject = data !== null && typeof data === 'object';
-  if (parentKey !== null) {
-    const keyStr = !dataIsObject ? `"${parentKey}"` : typeof parentKey === 'number' ? String(parentKey) : `"${parentKey}"`;
-    count += (keyStr.match(regex) || []).length;
-  }
-  if (data === null) return count;
-  if (!dataIsObject) {
-    const valStr = typeof data === 'string' ? `"${data}"` : String(data);
-    count += (valStr.match(regex) || []).length;
-  } else {
-    for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
-      count += countJsonMatches(v, search, Array.isArray(data) ? Number(k) : k);
-    }
-  }
-  return count;
-}
-
-function describe(value: unknown): string {
-  if (Array.isArray(value)) return `array · ${value.length} ${value.length === 1 ? 'item' : 'items'}`;
-  if (value && typeof value === 'object') {
-    const n = Object.keys(value).length;
-    return `object · ${n} ${n === 1 ? 'key' : 'keys'}`;
-  }
-  return typeof value;
+  const t = root.text.trim();
+  if (t === '{}') return 'object · 0 keys';
+  if (t === '[]') return 'array · 0 items';
+  return root.tokens[0]?.type ?? null;
 }
 
 interface SearchBarProps {
-  text: string;
   search: string;
   setSearch: Dispatch<SetStateAction<string>>;
   matchIndex: number;
   setMatchIndex: Dispatch<SetStateAction<number>>;
-  matchCountOverride?: number;
+  matchCount: number;
   /** Ctrl/⌘+F focuses the search only while focus is inside this element. */
   scopeRef: RefObject<HTMLElement | null>;
 }
 
-function OutputSearchBar({ text, search, setSearch, matchIndex, setMatchIndex, matchCountOverride, scopeRef }: SearchBarProps) {
+function OutputSearchBar({ search, setSearch, matchIndex, setMatchIndex, matchCount, scopeRef }: SearchBarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const matchCount = useMemo(() => {
-    if (matchCountOverride !== undefined) return matchCountOverride;
-    if (!search || !text) return 0;
-    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return (text.match(new RegExp(escaped, 'gi')) || []).length;
-  }, [text, search, matchCountOverride]);
-
   const goNext = useCallback(() => setMatchIndex((i) => (matchCount > 0 ? (i + 1) % matchCount : 0)), [matchCount, setMatchIndex]);
   const goPrev = useCallback(() => setMatchIndex((i) => (matchCount > 0 ? (i - 1 + matchCount) % matchCount : 0)), [matchCount, setMatchIndex]);
   const clear = () => { setSearch(''); setMatchIndex(0); };
@@ -175,50 +134,65 @@ function OutputSearchBar({ text, search, setSearch, matchIndex, setMatchIndex, m
 
 export default function JsonFormatterPage() {
   const [input, setInput] = useState('');
-  const [o, setO] = useUrlOptions(schema, { persist: { view: 'json-formatter-view' } });
+  const [o, setO] = useUrlOptions(schema, {
+    persist: { hl: 'json-formatter-highlight', wrap: 'json-formatter-wrap' },
+    drop: ['view'],
+  });
   const [search, setSearch] = useState('');
   const [matchIdx, setMatchIdx] = useState(0);
-  const [signal, setSignal] = useState<string | null>(null);
+  const [foldSignal, setFoldSignal] = useState<FoldSignal | null>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
+
+  // The Text/Tree choice is gone; forget the old preference.
+  useEffect(() => {
+    try { localStorage.removeItem('json-formatter-view'); } catch { /* storage unavailable */ }
+  }, []);
 
   // Typing stays responsive on large documents; the result catches up.
   const deferredInput = useDeferredValue(input);
-  const result = useMemo(() => run(o.mode, deferredInput, o), [o, deferredInput]);
+  const deferredSearch = useDeferredValue(search);
+  const result = useMemo(
+    () => transformJson(o.mode, deferredInput, { indent: o.indent, sortKeys: o.sort, strip: o.strip, detect: o.detect }),
+    [o.mode, o.indent, o.sort, o.strip, o.detect, deferredInput],
+  );
+  const lines = useMemo(() => buildJsonLines(result.output), [result.output]);
+  const matches = useMemo(() => findMatches(lines, deferredSearch), [lines, deferredSearch]);
+  const hasFolds = useMemo(() => lines.some((l) => l.foldEnd >= 0), [lines]);
 
-  const treeCapable = o.mode === 'format' || o.mode === 'parse' || o.mode === 'dto';
-  const showTree = treeCapable && o.view === 'tree' && result.parsed !== null;
+  const pretty = PRETTY.has(o.mode);
+  const indentValue = o.indent === 'tab' ? '\t' : Number(o.indent);
 
   useShareInput({ input, mode: o.mode }, (d) => {
     if (d.input !== undefined) setInput(d.input);
-    if (MODES.includes(d.mode as Mode)) setO({ mode: d.mode as Mode });
+    if ((JSON_MODES as readonly string[]).includes(d.mode)) setO({ mode: d.mode as JsonMode });
   }, { enabled: input.length > 0 });
 
-  // A new result resets the find position.
+  // A new result or search resets the find position.
   useEffect(() => setMatchIdx(0), [result.output]);
+  const activeMatch = matches.length > 0 ? Math.min(matchIdx, matches.length - 1) : -1;
 
-  const status = result.error
-    ? null
-    : result.output
-      ? result.parsed !== null ? `Valid JSON · ${describe(result.parsed)}` : 'Valid JSON'
-      : null;
+  const summary = pretty ? describeRoot(lines) : null;
+  const status = result.error || !result.output ? null : summary ? `Valid JSON · ${summary}` : 'Valid JSON';
 
   return (
     <ToolLayout
       seoTitle="JSON Formatter & Validator"
       tagline="Format, validate, minify and convert JSON. Results update as you type."
-      metaDescription="Format, validate and prettify JSON data. Minify, stringify/parse escaped JSON, convert Java DTO toString() output, and browse it as a tree."
+      metaDescription="Format, validate and prettify JSON data. Sort keys, fold blocks, minify, stringify/parse escaped JSON and convert Java DTO toString() output."
       variant="workspace"
       about={
         <div className="space-y-3">
           <p>
-            Paste JSON on the left; the result updates as you type. <strong>Format</strong> pretty-prints with your chosen indent,{' '}
+            Paste JSON on the left; the result updates as you type. <strong>Format</strong> pretty-prints with your chosen indentation,{' '}
             <strong>Minify</strong> removes whitespace, <strong>Stringify</strong> escapes JSON into a string literal and <strong>Parse</strong>{' '}
             reverses it. <strong>DTO → JSON</strong> converts Java/Lombok <code>toString()</code> output such as{' '}
-            <code>User(id=1, name=Ann)</code>.
+            <code>User(id=1, name=Ann)</code>. <strong>Sort keys</strong> orders object keys alphabetically at every level.
           </p>
           <p>
-            Switch the output to <strong>Tree</strong> to fold nodes and copy a value’s JSON path. Use <kbd>Ctrl/⌘ F</kbd> while in the tool
-            to find in the output, and <strong>Use as input</strong> to chain operations. Nothing leaves your browser.
+            The output has line numbers; use the arrows beside them (or <strong>Collapse all</strong>) to fold objects and arrays, and the
+            copy icon at the end of a line to copy that value. <strong>Highlight syntax</strong> colours keys and values and{' '}
+            <strong>Wrap long lines</strong> keeps long values in view. Use <kbd>Ctrl/⌘ F</kbd> while in the tool to find in the output,
+            and the arrow between the panels to use the output as the next input. Nothing leaves your browser.
           </p>
         </div>
       }
@@ -227,62 +201,67 @@ export default function JsonFormatterPage() {
         <Toolbar>
           <SegmentedControl
             ariaLabel="Operation"
-            options={MODES.map((m) => ({ id: m, label: modeLabels[m] }))}
+            size="md"
+            options={JSON_MODES.map((m) => ({ id: m, label: modeLabels[m], icon: modeIcons[m] }))}
             value={o.mode}
-            onChange={(id) => setO({ mode: id as Mode })}
+            onChange={(id) => setO({ mode: id as JsonMode })}
           />
-          {(o.mode === 'format' || o.mode === 'dto') && <ToolbarDivider />}
-          {o.mode === 'format' && (
+        </Toolbar>
+
+        <div
+          role="group"
+          aria-label="Options"
+          className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-3 px-3 py-2 rounded-lg border border-border bg-surface shrink-0"
+        >
+          {pretty && (
             <ToolbarSelect
-              label="Indent"
+              label="Indentation"
               value={o.indent}
               onChange={(v) => setO({ indent: v as typeof o.indent })}
               options={[{ value: '2', label: '2 spaces' }, { value: '4', label: '4 spaces' }, { value: 'tab', label: 'Tab' }]}
             />
           )}
+          <Switch checked={o.sort} onChange={(v) => setO({ sort: v })} label="Sort keys" title="Order object keys alphabetically at every level" />
+          <Switch checked={o.hl} onChange={(v) => setO({ hl: v })} label="Highlight syntax" title="Colour keys, strings, numbers and literals" />
+          <Switch checked={o.wrap} onChange={(v) => setO({ wrap: v })} label="Wrap long lines" title="Wrap long lines in the output instead of scrolling sideways" />
           {o.mode === 'dto' && (
             <>
-              <Checkbox checked={o.strip} onChange={(v) => setO({ strip: v })} label="Strip class name" className="text-xs" />
-              <Checkbox checked={o.detect} onChange={(v) => setO({ detect: v })} label="Detect types" className="text-xs" />
+              <ToolbarDivider />
+              <Switch checked={o.strip} onChange={(v) => setO({ strip: v })} label="Strip class name" />
+              <Switch checked={o.detect} onChange={(v) => setO({ detect: v })} label="Detect types" />
             </>
           )}
-          {/* Output view controls sit at the end of the toolbar so the output header stays one row. */}
+          {/* Output tools sit at the end so the output header stays one row. */}
           {result.output && (
             <>
               <ToolbarSpacer />
-              <OutputSearchBar
-                text={result.output}
-                search={search}
-                setSearch={setSearch}
-                matchIndex={matchIdx}
-                setMatchIndex={setMatchIdx}
-                matchCountOverride={showTree ? countJsonMatches(result.parsed, search) : undefined}
-                scopeRef={workspaceRef}
-              />
-              {showTree && (
-                <>
-                  <button type="button" onClick={() => setSignal(`expand-${Date.now()}`)} className={treeBtn} title="Expand all" aria-label="Expand all">
-                    <ChevronsUpDown size={14} aria-hidden="true" />
-                  </button>
-                  <button type="button" onClick={() => setSignal(`collapse-${Date.now()}`)} className={treeBtn} title="Collapse all" aria-label="Collapse all">
-                    <ChevronsDownUp size={14} aria-hidden="true" />
-                  </button>
-                </>
-              )}
-              {treeCapable && result.parsed !== null && (
-                <SegmentedControl
-                  ariaLabel="Output view"
-                  options={[{ id: 'text', label: 'Text' }, { id: 'tree', label: 'Tree' }]}
-                  value={o.view}
-                  onChange={(id) => setO({ view: id as 'text' | 'tree' })}
+              <div className="flex items-center gap-1">
+                <OutputSearchBar
+                  search={search}
+                  setSearch={setSearch}
+                  matchIndex={Math.max(activeMatch, 0)}
+                  setMatchIndex={setMatchIdx}
+                  matchCount={matches.length}
+                  scopeRef={workspaceRef}
                 />
-              )}
+                {hasFolds && (
+                  <>
+                    <button type="button" onClick={() => setFoldSignal({ action: 'expand', nonce: Date.now() })} className={iconBtn} title="Expand all" aria-label="Expand all">
+                      <ChevronsUpDown size={14} aria-hidden="true" />
+                    </button>
+                    <button type="button" onClick={() => setFoldSignal({ action: 'collapse', nonce: Date.now() })} className={iconBtn} title="Collapse all" aria-label="Collapse all">
+                      <ChevronsDownUp size={14} aria-hidden="true" />
+                    </button>
+                  </>
+                )}
+              </div>
             </>
           )}
-        </Toolbar>
+        </div>
 
         <SplitPane
           storageKey="json-formatter"
+          gutterAction={<UseAsInputButton onClick={() => { setInput(result.output); setSearch(''); }} disabled={!result.output} />}
           left={
             <EditorPanel
               label="Input"
@@ -296,6 +275,7 @@ export default function JsonFormatterPage() {
           }
           right={
             <OutputPanel
+              label={outputLabels[o.mode]}
               value={result.output}
               error={result.error}
               errorTitle="Invalid input"
@@ -303,19 +283,19 @@ export default function JsonFormatterPage() {
               status={status}
               downloadName={o.mode === 'stringify' ? 'output.txt' : 'output.json'}
               downloadMime="application/json"
-              onUseAsInput={() => { setInput(result.output); setSearch(''); }}
               className="flex-1"
             >
-              {showTree ? (
-                <div className="p-3 font-mono text-[13px]">
-                  <JsonTreeView data={result.parsed} collapseSignal={signal} search={search} activeMatchIndex={matchIdx} />
-                </div>
-              ) : search && result.output ? (
-                <HighlightedOutput
-                  text={result.output}
-                  search={search}
-                  activeIndex={matchIdx}
-                  className="h-full p-3 font-mono text-[13px] leading-relaxed text-text"
+              {result.output ? (
+                <JsonCodeView
+                  lines={lines}
+                  label={outputLabels[o.mode]}
+                  highlight={o.hl}
+                  wrap={o.wrap}
+                  indentUnit={o.indent === '4' ? 4 : 2}
+                  matches={matches}
+                  activeMatch={activeMatch}
+                  foldSignal={foldSignal}
+                  copyIndent={pretty ? indentValue : null}
                 />
               ) : undefined}
             </OutputPanel>
@@ -326,4 +306,4 @@ export default function JsonFormatterPage() {
   );
 }
 
-const treeBtn = 'inline-flex items-center justify-center w-7 h-7 rounded-md text-text-secondary hover:text-text hover:bg-surface-hover focus-ring';
+const iconBtn = 'inline-flex items-center justify-center w-7 h-7 rounded-md text-text-secondary hover:text-text hover:bg-surface-hover focus-ring';

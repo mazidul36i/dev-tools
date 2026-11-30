@@ -12,6 +12,11 @@ interface SplitPaneProps {
   className?: string;
   /** Remembers the split in localStorage under `devtools:split:<storageKey>`. */
   storageKey?: string;
+  /**
+   * A control centred between the panels (e.g. UseAsInputButton): on the divider
+   * side by side, on the gap when stacked. Dragging works on the rest of the divider.
+   */
+  gutterAction?: ReactNode;
 }
 
 function readSplit(key: string | undefined, fallback: number): number {
@@ -50,6 +55,7 @@ export default function SplitPane({
   maxLeftPercent = 80,
   className = '',
   storageKey,
+  gutterAction,
 }: SplitPaneProps) {
   const [leftPercent, setLeftPercent] = useState(() =>
     Math.max(minLeftPercent, Math.min(maxLeftPercent, readSplit(storageKey, defaultLeftPercent))),
@@ -107,32 +113,38 @@ export default function SplitPane({
         {left}
       </div>
 
-      {/* Drag handle – visible only on lg+ */}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize panels"
-        aria-valuenow={Math.round(leftPercent)}
-        aria-valuemin={minLeftPercent}
-        aria-valuemax={maxLeftPercent}
-        tabIndex={0}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onKeyDown={onKeyDown}
-        onDoubleClick={() => {
-          setLeftPercent(clamp(defaultLeftPercent));
-          saveSplit(storageKey, clamp(defaultLeftPercent));
-        }}
-        className="hidden lg:flex items-center justify-center w-3 shrink-0 cursor-col-resize touch-none group rounded focus-ring"
-        title="Drag to resize · double-click to reset"
-      >
-        <div className="w-0.5 h-8 rounded-full bg-border-strong group-hover:bg-text-muted group-active:bg-primary group-focus-visible:bg-primary transition-colors" />
+      {/* Drag handle – visible only on lg+. The gutter action is a sibling, not a
+          child: a separator's children are presentational to assistive tech. */}
+      <div className="relative hidden lg:flex w-3 shrink-0">
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize panels"
+          aria-valuenow={Math.round(leftPercent)}
+          aria-valuemin={minLeftPercent}
+          aria-valuemax={maxLeftPercent}
+          tabIndex={0}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onKeyDown={onKeyDown}
+          onDoubleClick={() => {
+            setLeftPercent(clamp(defaultLeftPercent));
+            saveSplit(storageKey, clamp(defaultLeftPercent));
+          }}
+          className="flex flex-1 items-center justify-center cursor-col-resize touch-none group rounded focus-ring"
+          title="Drag to resize · double-click to reset"
+        >
+          <div className="w-0.5 h-8 rounded-full bg-border-strong group-hover:bg-text-muted group-active:bg-primary group-focus-visible:bg-primary transition-colors" />
+        </div>
+        {gutterAction && (
+          <div className="absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2">{gutterAction}</div>
+        )}
       </div>
 
-      {/* Gap for mobile (stacked view) */}
-      <div className="h-3 lg:hidden" />
+      {/* Gap for mobile (stacked view); the action gets its own row so it never covers panel text. */}
+      {gutterAction ? <div className="flex justify-center py-1.5 lg:hidden">{gutterAction}</div> : <div className="h-3 lg:hidden" />}
 
       {/* Right panel */}
       <div className="flex flex-col min-h-0 lg:min-w-0 flex-1">

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
@@ -83,23 +84,23 @@ test.describe('favourites and recents', () => {
 test.describe('URL state and share links', () => {
   test('options are written to the URL and restored on reload', async ({ page }) => {
     await open(page, '/json-formatter');
-    await page.getByLabel('Indent').selectOption('4');
+    await page.getByLabel('Indentation').selectOption('4');
     await expect(page).toHaveURL(/[?&]indent=4/);
     await page.reload();
-    await expect(page.getByLabel('Indent')).toHaveValue('4');
+    await expect(page.getByLabel('Indentation')).toHaveValue('4');
   });
 
   test('a share link restores the input and options, then clears the hash', async ({ page, browser }) => {
     await open(page, '/json-formatter?indent=4');
     const input = '{"shared":true,"n":[1,2]}';
-    await page.getByLabel('Input').fill(input);
+    await page.getByLabel('Input', { exact: true }).fill(input);
     await page.getByRole('button', { name: /^Share/ }).click();
     await expect.poll(() => clipboard(page)).toMatch(/#s=1\./);
     const link = await clipboard(page);
 
     const other = await (await browser.newContext()).newPage();
     await open(other, link);
-    await expect(other.getByLabel('Input')).toHaveValue(input);
+    await expect(other.getByLabel('Input', { exact: true })).toHaveValue(input);
     await expect(other).not.toHaveURL(/#s=/);
     expect(new URL(other.url()).searchParams.get('indent')).toBe('4');
   });
@@ -147,6 +148,114 @@ test.describe('saved drafts', () => {
     await expect(editor).toHaveValue('# Shared from a teammate');
     await page.getByRole('button', { name: 'Restore my document' }).click();
     await expect(editor).toHaveValue('# My own notes');
+  });
+});
+
+test.describe('JSON Formatter output', () => {
+  const output = (page: Page) => page.getByRole('region', { name: /^Formatted JSON, / });
+
+  test('numbers lines, folds blocks and copies a value', async ({ page }) => {
+    await open(page, '/json-formatter');
+    await page.getByRole('button', { name: 'Sample' }).click();
+    await expect(page.getByRole('region', { name: 'Formatted JSON, 17 lines' })).toBeVisible();
+    const rows = output(page).locator('[data-line]');
+    await expect(rows).toHaveCount(17);
+    await expect(rows.nth(8)).toContainText('"owner": {');
+
+    await page.getByRole('button', { name: 'Fold line 9' }).click();
+    await expect(rows).toHaveCount(14);
+    await page.getByRole('button', { name: 'Unfold line 9, 2 keys' }).click();
+    await expect(rows).toHaveCount(17);
+
+    await page.getByRole('button', { name: 'Collapse all' }).click();
+    await expect(page.getByRole('button', { name: 'Unfold line 5, 2 items' })).toBeVisible();
+    await expect(rows).toHaveCount(8);
+    await page.getByRole('button', { name: 'Expand all' }).click();
+    await expect(rows).toHaveCount(17);
+
+    await rows.nth(8).hover();
+    await page.getByRole('button', { name: 'Copy value on line 9' }).click();
+    await expect.poll(() => clipboard(page)).toBe('{\n  "login": "octo",\n  "plan": null\n}');
+  });
+
+  test('Sort keys, Highlight syntax and Wrap long lines', async ({ page }) => {
+    await open(page, '/json-formatter?view=tree');
+    await expect(page).not.toHaveURL(/view=/);
+    await page.getByRole('button', { name: 'Sample' }).click();
+    const rows = output(page).locator('[data-line]');
+
+    const sort = page.getByRole('switch', { name: 'Sort keys' });
+    await expect(sort).toHaveAttribute('aria-checked', 'false');
+    await sort.click();
+    await expect(sort).toHaveAttribute('aria-checked', 'true');
+    await expect(page).toHaveURL(/[?&]sort=1/);
+    await expect(rows.nth(1)).toContainText('"active": true');
+
+    await expect(output(page).locator('.text-code-key').first()).toBeVisible();
+    await page.getByRole('switch', { name: 'Highlight syntax' }).click();
+    await expect(output(page).locator('.text-code-key')).toHaveCount(0);
+
+    const wrap = page.getByRole('switch', { name: 'Wrap long lines' });
+    await wrap.click();
+    await expect(wrap).toHaveAttribute('aria-checked', 'true');
+
+    // View preferences are remembered in this browser; sorting is not.
+    await open(page, '/json-formatter');
+    await expect(page.getByRole('switch', { name: 'Wrap long lines' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('switch', { name: 'Highlight syntax' })).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByRole('switch', { name: 'Sort keys' })).toHaveAttribute('aria-checked', 'false');
+  });
+
+  test('find opens folded blocks; the gutter arrow reuses the output', async ({ page }) => {
+    await open(page, '/json-formatter');
+    await page.getByRole('button', { name: 'Sample' }).click();
+    await page.getByRole('button', { name: 'Collapse all' }).click();
+    await page.getByLabel('Find in output').fill('octo');
+    await expect(page.getByText('1/1', { exact: true })).toBeVisible();
+    await expect(output(page).locator('[data-active-match]')).toHaveText('octo');
+    await expect(page.getByRole('button', { name: 'Fold line 9' })).toHaveAttribute('aria-expanded', 'true');
+
+    const input = page.getByLabel('Input', { exact: true });
+    const sample = await input.inputValue();
+    await page.getByRole('button', { name: 'Use output as input' }).click();
+    await expect(input).toHaveValue(JSON.stringify(JSON.parse(sample), null, 2));
+    await expect(page.getByLabel('Find in output')).toHaveValue('');
+  });
+
+  test('large output only draws the rows on screen and still finds matches', async ({ page }) => {
+    await open(page, '/json-formatter');
+    const items = Array.from({ length: 2000 }, (_, i) => ({ id: i, name: `item-${i}` }));
+    await page.getByLabel('Input', { exact: true }).fill(JSON.stringify({ items }));
+    const view = page.getByRole('region', { name: 'Formatted JSON, 8,004 lines' });
+    await expect(view).toBeVisible();
+    await expect.poll(() => view.locator('[data-line]').count()).toBeLessThan(200);
+    await page.getByLabel('Find in output').fill('item-1999');
+    await expect(view.locator('[data-active-match]')).toBeInViewport();
+    await expect(view.locator('[data-line="8000"]')).toBeVisible();
+  });
+
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`no accessibility violations with output shown (${colorScheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+      await open(page, '/json-formatter');
+      await page.getByRole('button', { name: 'Sample' }).click();
+      await page.getByRole('button', { name: 'Fold line 9' }).click();
+      await page.getByLabel('Find in output').fill('o');
+      await expect(output(page).locator('[data-active-match]')).toBeVisible();
+      const { violations } = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice'])
+        .analyze();
+      const summary = violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(' ')}`));
+      expect(summary).toEqual([]);
+    });
+  }
+
+  test('the gutter arrow works in other tools too', async ({ page }) => {
+    await open(page, '/sql-formatter');
+    const formatted = await page.getByRole('textbox', { name: 'Formatted' }).inputValue();
+    expect(formatted).not.toBe('');
+    await page.getByRole('button', { name: 'Use output as input' }).click();
+    await expect(page.getByRole('textbox', { name: 'SQL' })).toHaveValue(formatted);
   });
 });
 
