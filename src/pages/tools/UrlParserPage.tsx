@@ -5,7 +5,7 @@ import SegmentedControl from '@components/ui/SegmentedControl';
 import Checkbox from '@components/ui/Checkbox';
 import Button from '@components/ui/Button';
 import CopyButton from '@components/ui/CopyButton';
-import { EditorPanel, EmptyState, ErrorNotice, OutputPanel, Panel, ResultRows, SplitPane, Toolbar, ToolbarDivider } from '@components/workspace';
+import { EditorPanel, EmptyState, ErrorNotice, OutputPanel, Panel, ResultRows, SplitPane, Toolbar, ToolbarDivider, UseAsInputButton } from '@components/workspace';
 import { effectivePort, parseUrl, withParams } from '@lib/url-parse-utils';
 import { decodeURL, encodeURL } from '@lib/encoder-utils';
 import { opt } from '@lib/url-state';
@@ -209,8 +209,9 @@ function CodecView({ input, setInput, encode, component }: { input: string; setI
   return (
     <SplitPane
       storageKey="url-codec"
+      gutterAction={<UseAsInputButton onClick={() => setInput(output)} disabled={!output || !!error} />}
       left={<EditorPanel label={encode ? 'Text' : 'Encoded'} value={input} onChange={setInput} placeholder={encode ? 'Text to percent-encode' : 'Percent-encoded text, e.g. hello%20world'} className="flex-1" />}
-      right={<OutputPanel label={encode ? 'Encoded' : 'Decoded'} value={output} error={error} errorTitle="Could not decode" onUseAsInput={() => setInput(output)} className="flex-1" />}
+      right={<OutputPanel label={encode ? 'Encoded' : 'Decoded'} value={output} error={error} errorTitle="Could not decode" className="flex-1" />}
     />
   );
 }

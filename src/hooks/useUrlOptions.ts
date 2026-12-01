@@ -9,6 +9,8 @@ interface UrlOptionsConfig<S extends OptionSchema> {
    * saved preferences keep working. The URL always wins over storage.
    */
   persist?: Partial<Record<keyof S, string>>;
+  /** Retired parameters removed from the URL on load (e.g. an option that no longer exists). */
+  drop?: readonly string[];
 }
 
 function readStored(key: string): unknown {
@@ -41,6 +43,7 @@ export default function useUrlOptions<S extends OptionSchema>(schema: S, config:
       first.current = false;
       // Only rewrite the URL on load if it held invalid or default values.
       const clean = serializeOptions(schema, values, searchParams);
+      for (const k of config.drop ?? []) clean.delete(k);
       if (clean.toString() !== searchParams.toString()) setSearchParams(clean, { replace: true });
       return;
     }

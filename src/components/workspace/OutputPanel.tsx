@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import { CornerUpLeft, Download } from 'lucide-react';
+import { Download } from 'lucide-react';
 import Panel from './Panel';
 import ErrorNotice from './ErrorNotice';
 import { textCounts } from './EditorPanel';
@@ -17,8 +17,6 @@ interface OutputPanelProps {
   /** Adds a Download button with this file name. */
   downloadName?: string;
   downloadMime?: string;
-  /** Adds "Use as input". */
-  onUseAsInput?: () => void;
   /** Extra header actions, before Copy. */
   actions?: ReactNode;
   /** Status text in the footer (announced politely). */
@@ -32,10 +30,10 @@ interface OutputPanelProps {
 const action =
   'inline-flex items-center gap-1 h-7 px-2 rounded-md text-xs text-text-secondary hover:text-text hover:bg-surface-hover transition-colors focus-ring disabled:opacity-40 disabled:pointer-events-none';
 
-/** Read-only result with Copy / Download / Use as input, inline errors and counts. */
+/** Read-only result with Copy / Download, inline errors and counts. (Use as input lives in SplitPane's gutterAction.) */
 export default function OutputPanel({
   label = 'Output', value, error, errorTitle, placeholder = 'Output appears here', downloadName, downloadMime,
-  onUseAsInput, actions, status, children, className = '', textareaClassName = '',
+  actions, status, children, className = '', textareaClassName = '',
 }: OutputPanelProps) {
   const counts = useMemo(() => textCounts(error ? '' : value), [value, error]);
   const hasValue = !error && !!value;
@@ -48,11 +46,6 @@ export default function OutputPanel({
       actions={
         <>
           {actions}
-          {onUseAsInput && (
-            <button type="button" onClick={onUseAsInput} disabled={!hasValue} className={action} title="Use the output as the new input">
-              <CornerUpLeft size={13} aria-hidden="true" /> Use as input
-            </button>
-          )}
           {downloadName && (
             <button type="button" onClick={() => downloadFile(value, downloadName, downloadMime)} disabled={!hasValue} className={action}>
               <Download size={13} aria-hidden="true" /> Download

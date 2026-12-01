@@ -45,7 +45,7 @@ Every existing tool touches the same places:
 ## Phase 1: Quick wins (no new dependencies, high everyday use)
 
 ### Task 1.1 ✅ — JWT Decoder — `/jwt-decoder`
-- Decode header & payload into pretty JSON (reuse `HighlightedOutput`), show `exp`/`iat`/`nbf` as human dates with an "expired / valid for X" badge.
+- Decode header & payload into pretty JSON, show `exp`/`iat`/`nbf` as human dates with an "expired / valid for X" badge.
 - Optional HS256/384/512 signature verification with a user-entered secret via WebCrypto.
 
 ### Task 1.2 ✅ — Hash Generator — `/hash-generator`

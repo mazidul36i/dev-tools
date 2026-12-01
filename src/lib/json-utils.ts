@@ -1,7 +1,73 @@
 export function formatJSON(jsonData: string | object, indent: number | string = 2): string {
   const jsonObj = typeof jsonData === 'string' ? JSON.parse(jsonData) : jsonData;
-  const indentValue = indent === 'tab' ? '\t' : Number(indent);
-  return JSON.stringify(jsonObj, null, indentValue);
+  return JSON.stringify(jsonObj, null, indentValue(indent));
+}
+
+function indentValue(indent: number | string): string | number {
+  return indent === 'tab' ? '\t' : Number(indent);
+}
+
+/**
+ * Copy of `value` with object keys sorted at every level (arrays keep their order).
+ * Integer-like keys still come first: JavaScript objects always enumerate them that way.
+ */
+export function sortKeysDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeysDeep);
+  if (value === null || typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value).sort()) {
+    // defineProperty so a "__proto__" key stays a plain key, as JSON.parse made it.
+    Object.defineProperty(out, key, {
+      value: sortKeysDeep((value as Record<string, unknown>)[key]),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}
+
+export const JSON_MODES = ['format', 'minify', 'stringify', 'parse', 'dto'] as const;
+export type JsonMode = (typeof JSON_MODES)[number];
+
+export interface JsonTransformOptions {
+  /** '2', '4' or 'tab'. Used by format, parse and dto. */
+  indent: string;
+  sortKeys: boolean;
+  /** DTO: drop the outer class name. */
+  strip: boolean;
+  /** DTO: turn numbers, booleans and null into JSON types. */
+  detect: boolean;
+}
+
+export interface JsonTransformResult {
+  output: string;
+  error: string | null;
+}
+
+/** Runs one JSON Formatter operation on `input`. Empty input gives empty output. */
+export function transformJson(mode: JsonMode, input: string, o: JsonTransformOptions): JsonTransformResult {
+  const text = input.trim();
+  if (!text) return { output: '', error: null };
+  const sort = (v: unknown) => (o.sortKeys ? sortKeysDeep(v) : v);
+  try {
+    switch (mode) {
+      case 'format':
+        return { output: JSON.stringify(sort(JSON.parse(text)), null, indentValue(o.indent)), error: null };
+      case 'minify':
+        return { output: o.sortKeys ? JSON.stringify(sort(JSON.parse(text))) : minifyJSON(text), error: null };
+      case 'stringify':
+        return { output: o.sortKeys ? JSON.stringify(JSON.stringify(sort(JSON.parse(text)))) : stringifyJSON(text), error: null };
+      case 'parse': {
+        const inner = JSON.parse(parseStringifiedJSON(text));
+        return { output: JSON.stringify(sort(inner), null, indentValue(o.indent)), error: null };
+      }
+      case 'dto':
+        return { output: JSON.stringify(sort(parseDtoString(text, o.detect, o.strip)), null, indentValue(o.indent)), error: null };
+    }
+  } catch (e) {
+    return { output: '', error: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 export function minifyJSON(jsonString: string): string {
