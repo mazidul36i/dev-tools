@@ -39,7 +39,7 @@ Everything runs in the browser. The app works like a small IDE:
 
 | Tool | Route | Description |
 |------|-------|-------------|
-| JSON Formatter | `/json-formatter` | Format, minify, stringify/parse JSON + Java DTO to JSON; sort keys, line numbers, foldable blocks, optional colours and wrapping |
+| JSON Formatter | `/json-formatter` | Format, minify, stringify/parse JSON + Java DTO to JSON; sort keys, line numbers, foldable blocks, sticky parent lines (with array item numbers), optional colours and wrapping |
 | Image to Text | `/image-to-text` | OCR-based text extraction from images |
 | Encoder/Decoder | `/encoder-decoder` | Base64, URL, HTML, Hex encoding/decoding |
 | URL Parser | `/url-parser` | URL parts, editable query parameters, percent-encode/decode |

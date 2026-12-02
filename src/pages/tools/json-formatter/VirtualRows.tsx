@@ -4,6 +4,12 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 const ROW_HEIGHT = 21;
 const PAD_Y = 8;
 
+/**
+ * Scrolls row `index` into view: centred by default, or with its top `offset`
+ * pixels below the top of the view (`align: 'start'`).
+ */
+export type ScrollToRow = (index: number, options?: { align?: 'center' | 'start'; offset?: number }) => void;
+
 interface VirtualRowsProps {
   count: number;
   /** Stable key for row `index` (keeps measured heights across folds). */
@@ -11,8 +17,8 @@ interface VirtualRowsProps {
   scrollRef: RefObject<HTMLDivElement | null>;
   /** Renders row `index`; attach `measureRef` and `data-index={index}` to its element. */
   renderRow: (index: number, measureRef: (el: HTMLElement | null) => void) => ReactNode;
-  /** Filled with a function that scrolls a row to the middle of the view. */
-  scrollToRef: MutableRefObject<((index: number) => void) | null>;
+  /** Filled with a function that scrolls a row into view. */
+  scrollToRef: MutableRefObject<ScrollToRow | null>;
 }
 
 /**
@@ -35,7 +41,14 @@ export default function VirtualRows({ count, getKey, scrollRef, renderRow, scrol
   });
 
   useEffect(() => {
-    scrollToRef.current = (index) => virtualizer.scrollToIndex(index, { align: 'center' });
+    scrollToRef.current = (index, { align = 'center', offset = 0 } = {}) => {
+      if (align === 'center') {
+        virtualizer.scrollToIndex(index, { align: 'center' });
+        return;
+      }
+      const target = virtualizer.getOffsetForIndex(index, 'start');
+      if (target) virtualizer.scrollToOffset(Math.max(0, target[0] - offset));
+    };
     return () => {
       scrollToRef.current = null;
     };

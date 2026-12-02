@@ -32,6 +32,8 @@ export interface JsonLine {
   childCount: number;
   /** Innermost block that hides this line when folded, else -1. */
   parent: number;
+  /** Position among the parent block's children (the array index inside "["), else -1. */
+  childIndex: number;
   /** True for a line that starts with "}" or "]". */
   closes: boolean;
 }
@@ -87,7 +89,7 @@ export function buildJsonLines(text: string): JsonLine[] {
     const tokens = tokenizeLine(lineText, indent);
     const line: JsonLine = {
       text: lineText, indent, indentWidth, tokens,
-      foldEnd: -1, openAt: -1, opener: null, childCount: 0, parent: -1, closes: false,
+      foldEnd: -1, openAt: -1, opener: null, childCount: 0, parent: -1, childIndex: -1, closes: false,
     };
     lines[i] = line;
 
@@ -103,7 +105,7 @@ export function buildJsonLines(text: string): JsonLine[] {
     if (stack.length > 0) {
       const top = stack[stack.length - 1];
       line.parent = top;
-      lines[top].childCount++;
+      line.childIndex = lines[top].childCount++;
     }
 
     let last = tokens.length - 1;
@@ -164,6 +166,63 @@ export function enclosingFolds(lines: JsonLine[], index: number): number[] {
   const out: number[] = [];
   for (let p = lines[index]?.parent ?? -1; p !== -1; p = lines[p].parent) out.push(p);
   return out;
+}
+
+/** Where drawn lines sit, in the scroll container's coordinates. */
+export interface StickyGeometry {
+  /** The drawn line covering vertical position `y`, or -1. */
+  rowAt: (y: number) => number;
+  /** Top of a drawn line; Infinity when it isn't drawn. */
+  top: (line: number) => number;
+  /** Bottom of a drawn line; Infinity when it isn't drawn. */
+  bottom: (line: number) => number;
+}
+
+export interface StickyState {
+  /** Opening lines to pin, outermost first. */
+  lines: number[];
+  /** How far (<= 0) the last pinned line is pushed up by its block's closing line. */
+  offset: number;
+}
+
+export const NO_STICKY: StickyState = { lines: [], offset: 0 };
+
+/**
+ * VS Code-style sticky scroll: the opening lines of the blocks that have scrolled
+ * past the top and still continue below it, outermost first, at most `max`. Slot
+ * `d` sits at `scrollTop + d * rowHeight`; a block is pinned in slot `d` when the
+ * line under that slot is inside it. When the block's closing line reaches the
+ * slot, the pinned line is pushed up with it. The root block is never pinned.
+ */
+export function stickyLines(
+  lines: JsonLine[],
+  geometry: StickyGeometry,
+  collapsed: ReadonlySet<number>,
+  scrollTop: number,
+  rowHeight: number,
+  max: number,
+): StickyState {
+  const out: number[] = [];
+  let offset = 0;
+  for (let d = 0; d < max; d++) {
+    const slotTop = scrollTop + d * rowHeight;
+    const row = geometry.rowAt(slotTop);
+    if (row < 0) break;
+    const chain = enclosingFolds(lines, row).reverse().filter((p) => lines[p].parent !== -1);
+    const line = lines[row];
+    // The row itself counts once it has scrolled under the slot by more than a pixel
+    // (if it is open). The pixel absorbs rounding between fractional rows and DOM offsets.
+    if (line.foldEnd > row && line.parent !== -1 && !collapsed.has(row) && geometry.top(row) < slotTop - 1) chain.push(row);
+    const candidate = chain[d];
+    if (candidate === undefined || (d > 0 && chain[d - 1] !== out[d - 1])) break;
+    out.push(candidate);
+    const push = geometry.bottom(lines[candidate].foldEnd) - (slotTop + rowHeight);
+    if (push < 0) {
+      offset = push;
+      break;
+    }
+  }
+  return out.length ? { lines: out, offset } : NO_STICKY;
 }
 
 /**

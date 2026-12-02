@@ -1,7 +1,14 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState,
+  type ClipboardEvent, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject,
+} from 'react';
 import { ChevronRight, Copy } from 'lucide-react';
 import { toast } from 'sonner';
-import { enclosingFolds, extractValue, foldableLines, visibleLineIndexes, type JsonLine, type Match, type TokenType } from '@lib/json-lines';
+import {
+  enclosingFolds, extractValue, foldableLines, stickyLines, visibleLineIndexes, NO_STICKY,
+  type JsonLine, type Match, type StickyGeometry, type StickyState, type TokenType,
+} from '@lib/json-lines';
+import type { ScrollToRow } from './VirtualRows';
 
 export interface FoldSignal {
   action: 'expand' | 'collapse';
@@ -22,10 +29,14 @@ interface JsonCodeViewProps {
   foldSignal: FoldSignal | null;
   /** Indent for copied blocks; null hides "Copy value". */
   copyIndent: string | number | null;
+  /** Pin the opening lines of the blocks scrolled past at the top (VS Code "sticky scroll"). */
+  sticky: boolean;
 }
 
 /** Above this many visible rows only the rows on screen are drawn. */
 const VIRTUAL_MIN_ROWS = 1500;
+/** Most pinned lines; never more than a third of the view either. */
+const MAX_STICKY = 5;
 /** Rows shown while the virtualiser loads. */
 const FALLBACK_ROWS = 80;
 // Only large outputs need it, so it is not part of this page's chunk.
@@ -193,11 +204,200 @@ const Row = memo(function Row({
   );
 });
 
+interface StickyRowProps {
+  index: number;
+  line: JsonLine;
+  /** Position in its parent array, or -1 when the parent isn't an array. */
+  arrayIndex: number;
+  numberWidth: number;
+  highlight: boolean;
+  wrap: boolean;
+  indentUnit: number;
+  top: number;
+  height: number;
+  zIndex: number;
+  onJump: (index: number) => void;
+}
+
+/** A pinned copy of an opening line: one line high, cut off with "…" when too long. */
+const StickyRow = memo(function StickyRow({
+  index, line, arrayIndex, numberWidth, highlight, wrap, indentUnit, top, height, zIndex, onJump,
+}: StickyRowProps) {
+  const n = index + 1;
+  const w = line.indentWidth;
+  return (
+    <div
+      data-sticky-line={n}
+      onClick={() => onJump(index)}
+      title={`Go to line ${n}`}
+      className="group/sticky absolute inset-x-0 flex cursor-pointer bg-surface-alt hover:bg-surface-hover"
+      style={{ top, height, zIndex }}
+    >
+      <div className={`flex shrink-0 bg-surface-alt group-hover/sticky:bg-surface-hover ${wrap ? '' : 'sticky left-0 z-[1]'}`}>
+        <span className="pl-3 text-right text-text-muted tabular-nums" style={{ width: `calc(${numberWidth}ch + 0.75rem)` }}>{n}</span>
+        <span className="w-5" />
+      </div>
+      <div className="relative min-w-0 flex-1 pl-1 pr-4 whitespace-pre overflow-hidden text-ellipsis">
+        {w > 0 && (
+          <span
+            className="pointer-events-none absolute inset-y-0"
+            style={{
+              left: '0.25rem',
+              width: `${w}ch`,
+              backgroundImage: `repeating-linear-gradient(to right, var(--color-border-strong) 0 1px, transparent 1px ${indentUnit}ch)`,
+              opacity: 0.6,
+            }}
+          />
+        )}
+        {renderRange(line, line.text.length, highlight, NO_MATCHES, -1)}
+        {/* No thousands separator: "[3,187]" would read as a two-item array. */}
+        {arrayIndex >= 0 && <span className="ml-2 text-xs text-text-muted">[{arrayIndex}]</span>}
+      </div>
+    </div>
+  );
+});
+
+const sameSticky = (a: StickyState, b: StickyState) =>
+  a.offset === b.offset && a.lines.length === b.lines.length && a.lines.every((l, i) => l === b.lines[i]);
+
+/** Positions of the drawn rows, read from the DOM (works the same with virtualised rows). */
+function domGeometry(inner: HTMLElement): StickyGeometry {
+  const rows = inner.querySelectorAll<HTMLElement>('[data-line]');
+  const lineOf = (el: HTMLElement) => Number(el.dataset.line) - 1;
+  const find = (line: number) => inner.querySelector<HTMLElement>(`[data-line="${line + 1}"]`);
+  return {
+    // The last row starting at or above y. (offsetTop/offsetHeight are rounded, so
+    // "top + height > y" would leave 1px gaps between rows of fractional height.)
+    rowAt: (y) => {
+      let lo = 0;
+      let hi = rows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid].offsetTop <= y) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo > 0 ? lineOf(rows[lo - 1]) : -1;
+    },
+    top: (line) => find(line)?.offsetTop ?? Infinity,
+    bottom: (line) => {
+      const row = find(line);
+      return row ? row.offsetTop + row.offsetHeight : Infinity;
+    },
+  };
+}
+
+interface PinnedLinesProps {
+  scrollRef: RefObject<HTMLDivElement | null>;
+  innerRef: RefObject<HTMLDivElement | null>;
+  lines: JsonLine[];
+  collapsed: ReadonlySet<number>;
+  visible: number[];
+  virtual: boolean;
+  scrollToRow: RefObject<ScrollToRow | null>;
+  numberWidth: number;
+  highlight: boolean;
+  wrap: boolean;
+  indentUnit: number;
+}
+
+/**
+ * The opening lines of the blocks scrolled past, pinned at the top of the view.
+ * It keeps its own state and listens to scrolling itself, so scrolling re-renders
+ * only these few rows, not the output. Render it as the first child of the
+ * content: it has no height, so it doesn't move the rows.
+ */
+const PinnedLines = memo(function PinnedLines({
+  scrollRef, innerRef, lines, collapsed, visible, virtual, scrollToRow, numberWidth, highlight, wrap, indentUnit,
+}: PinnedLinesProps) {
+  const [pinned, setPinned] = useState<StickyState>(NO_STICKY);
+  const rowHeight = useRef(21);
+  const pinnedRef = useRef(pinned);
+  pinnedRef.current = pinned;
+
+  // Recomputed once per frame while scrolling, and on resize or layout changes.
+  useEffect(() => {
+    const el = scrollRef.current;
+    const inner = innerRef.current;
+    if (!el || !inner) return;
+    // Read once here, not on every scroll frame (it forces a style recalculation).
+    const h = parseFloat(getComputedStyle(el).lineHeight) || 21;
+    rowHeight.current = h;
+    const update = () => {
+      const max = Math.min(MAX_STICKY, Math.floor(el.clientHeight / h / 3));
+      const next = stickyLines(lines, domGeometry(inner), collapsed, el.scrollTop, h, max);
+      const rounded = next.offset ? { ...next, offset: Math.round(next.offset) } : next;
+      setPinned((prev) => (sameSticky(prev, rounded) ? prev : rounded));
+    };
+    let raf = 0;
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; update(); });
+    };
+    el.addEventListener('scroll', schedule, { passive: true });
+    const observer = new ResizeObserver(schedule);
+    observer.observe(el);
+    schedule();
+    return () => {
+      el.removeEventListener('scroll', schedule);
+      observer.disconnect();
+      cancelAnimationFrame(raf);
+    };
+  }, [scrollRef, innerRef, lines, collapsed, wrap, visible]);
+
+  /** Clicking a pinned line scrolls to it, leaving it just below the lines pinned above it. */
+  const jumpTo = useCallback(
+    (line: number) => {
+      const el = scrollRef.current;
+      if (!el) return;
+      const above = Math.max(0, pinnedRef.current.lines.indexOf(line)) * rowHeight.current;
+      const row = innerRef.current?.querySelector<HTMLElement>(`[data-line="${line + 1}"]`);
+      if (row) el.scrollTop = row.offsetTop - above;
+      else if (virtual) scrollToRow.current?.(lowerBound(visible, line), { align: 'start', offset: above });
+    },
+    [scrollRef, innerRef, scrollToRow, virtual, visible],
+  );
+
+  // A new output can arrive before the pinned lines are recomputed for it.
+  const shown = pinned.lines.every((i) => (lines[i]?.foldEnd ?? -1) > i) ? pinned : NO_STICKY;
+  if (shown.lines.length === 0) return null;
+  const h = rowHeight.current;
+  const last = shown.lines.length - 1;
+
+  return (
+    // A visual copy of lines still in the document: hidden from assistive tech, not selectable.
+    <div aria-hidden="true" className="sticky top-0 z-20 h-0 select-none">
+      <div
+        className="relative shadow-[0_3px_6px_-3px_rgb(0_0_0/0.35)] dark:shadow-[0_4px_8px_-2px_rgb(0_0_0/0.9)]"
+        style={{ height: shown.lines.length * h + shown.offset }}
+      >
+        {shown.lines.map((i, d) => {
+          const parent = lines[i].parent;
+          return (
+            <StickyRow
+              key={i}
+              index={i}
+              line={lines[i]}
+              arrayIndex={parent >= 0 && lines[parent].opener === '[' ? lines[i].childIndex : -1}
+              numberWidth={numberWidth}
+              highlight={highlight}
+              wrap={wrap}
+              indentUnit={indentUnit}
+              top={d * h + (d === last ? shown.offset : 0)}
+              height={h}
+              zIndex={shown.lines.length - d}
+              onJump={jumpTo}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+});
+
 /**
  * Read-only JSON output: line numbers, foldable blocks, indent guides, optional
- * colours and wrapping, and search marks. Large outputs are virtualised.
+ * colours and wrapping, search marks and pinned parent lines. Large outputs are virtualised.
  */
-export default function JsonCodeView({ lines, label, highlight, wrap, indentUnit, matches, activeMatch, foldSignal, copyIndent }: JsonCodeViewProps) {
+export default function JsonCodeView({ lines, label, highlight, wrap, indentUnit, matches, activeMatch, foldSignal, copyIndent, sticky }: JsonCodeViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
 
@@ -266,7 +466,7 @@ export default function JsonCodeView({ lines, label, highlight, wrap, indentUnit
 
   const visible = useMemo(() => visibleLineIndexes(lines, collapsed), [lines, collapsed]);
   const virtual = visible.length > VIRTUAL_MIN_ROWS;
-  const scrollToRow = useRef<((index: number) => void) | null>(null);
+  const scrollToRow = useRef<ScrollToRow | null>(null);
 
   // The active match is opened (if folded) and scrolled into view after the next render.
   const pendingScroll = useRef<Match | null>(null);
@@ -399,6 +599,21 @@ export default function JsonCodeView({ lines, label, highlight, wrap, indentUnit
           className={`${wrap ? 'w-full' : 'w-max min-w-full'} ${virtual ? '' : 'py-2'}`}
           style={maxColumns ? { minWidth: `calc(${maxColumns + numberWidth}ch + 3.5rem)` } : undefined}
         >
+          {sticky && (
+            <PinnedLines
+              scrollRef={scrollRef}
+              innerRef={innerRef}
+              lines={lines}
+              collapsed={collapsed}
+              visible={visible}
+              virtual={virtual}
+              scrollToRow={scrollToRow}
+              numberWidth={numberWidth}
+              highlight={highlight}
+              wrap={wrap}
+              indentUnit={indentUnit}
+            />
+          )}
           {virtual ? (
             <Suspense fallback={visible.slice(0, FALLBACK_ROWS).map((_, vi) => renderRow(vi))}>
               <VirtualRows
