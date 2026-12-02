@@ -51,6 +51,7 @@ const schema = {
   sort: opt.bool(false),
   hl: opt.bool(true),
   wrap: opt.bool(false),
+  sticky: opt.bool(true),
   strip: opt.bool(true),
   detect: opt.bool(true),
 };
@@ -135,7 +136,7 @@ function OutputSearchBar({ search, setSearch, matchIndex, setMatchIndex, matchCo
 export default function JsonFormatterPage() {
   const [input, setInput] = useState('');
   const [o, setO] = useUrlOptions(schema, {
-    persist: { hl: 'json-formatter-highlight', wrap: 'json-formatter-wrap' },
+    persist: { hl: 'json-formatter-highlight', wrap: 'json-formatter-wrap', sticky: 'json-formatter-sticky' },
     drop: ['view'],
   });
   const [search, setSearch] = useState('');
@@ -191,8 +192,10 @@ export default function JsonFormatterPage() {
           <p>
             The output has line numbers; use the arrows beside them (or <strong>Collapse all</strong>) to fold objects and arrays, and the
             copy icon at the end of a line to copy that value. <strong>Highlight syntax</strong> colours keys and values and{' '}
-            <strong>Wrap long lines</strong> keeps long values in view. Use <kbd>Ctrl/⌘ F</kbd> while in the tool to find in the output,
-            and the arrow between the panels to use the output as the next input. Nothing leaves your browser.
+            <strong>Wrap long lines</strong> keeps long values in view. With <strong>Sticky parents</strong> on, the lines that open the
+            objects and arrays you are scrolling through stay pinned at the top (with the item number inside an array); click one to
+            jump to it. Use <kbd>Ctrl/⌘ F</kbd> while in the tool to find in the output, and the arrow between the panels to use the
+            output as the next input. Nothing leaves your browser.
           </p>
         </div>
       }
@@ -224,6 +227,14 @@ export default function JsonFormatterPage() {
           <Switch checked={o.sort} onChange={(v) => setO({ sort: v })} label="Sort keys" title="Order object keys alphabetically at every level" />
           <Switch checked={o.hl} onChange={(v) => setO({ hl: v })} label="Highlight syntax" title="Colour keys, strings, numbers and literals" />
           <Switch checked={o.wrap} onChange={(v) => setO({ wrap: v })} label="Wrap long lines" title="Wrap long lines in the output instead of scrolling sideways" />
+          {pretty && (
+            <Switch
+              checked={o.sticky}
+              onChange={(v) => setO({ sticky: v })}
+              label="Sticky parents"
+              title="Keep the lines that open the objects and arrays you are scrolling through pinned at the top of the output"
+            />
+          )}
           {o.mode === 'dto' && (
             <>
               <ToolbarDivider />
@@ -296,6 +307,7 @@ export default function JsonFormatterPage() {
                   activeMatch={activeMatch}
                   foldSignal={foldSignal}
                   copyIndent={pretty ? indentValue : null}
+                  sticky={pretty && o.sticky}
                 />
               ) : undefined}
             </OutputPanel>

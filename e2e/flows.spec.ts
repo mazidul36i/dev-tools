@@ -232,6 +232,48 @@ test.describe('JSON Formatter output', () => {
     await page.getByLabel('Find in output').fill('item-1999');
     await expect(view.locator('[data-active-match]')).toBeInViewport();
     await expect(view.locator('[data-line="8000"]')).toBeVisible();
+
+    // Pinned parent lines work with virtualised rows too, with the item number.
+    const pinned = view.locator('[data-sticky-line]');
+    await expect(pinned.first()).toContainText('"items": [');
+    await expect(pinned.nth(1)).toHaveText(/\{\s*\[199\d\]$/);
+  });
+
+  test('Sticky parents pins the lines of the blocks scrolled past', async ({ page }) => {
+    await open(page, '/json-formatter');
+    // 13 lines per template; template 15 opens on line 200.
+    const templates = Array.from({ length: 30 }, (_, i) => ({
+      [`template_${i}`]: { match: `f${i}_*`, mapping: { type: 'keyword', fields: { raw: { type: 'text' } } } },
+    }));
+    await page.getByLabel('Input', { exact: true }).fill(JSON.stringify({ index: { mappings: { dynamic_templates: templates } } }));
+    const view = output(page);
+    const pinned = view.locator('[data-sticky-line]');
+    await expect(view.locator('[data-line="205"]')).toBeAttached();
+    await expect(pinned).toHaveCount(0);
+
+    // Line 205 ("fields") at the top: its parents are pinned outermost first, never the root.
+    await view.evaluate((el) => { el.scrollTop = el.querySelector<HTMLElement>('[data-line="205"]')!.offsetTop; });
+    await expect(pinned).toHaveText([/^2\s+"index": \{$/, /^3\s+"mappings": \{$/, /^4\s+"dynamic_templates": \[$/, /^200\s+\{\s*\[15\]$/, /^201\s+"template_15": \{$/]);
+    await expect(pinned.first()).toBeInViewport();
+
+    // Clicking a pinned line scrolls to it, just below the lines still pinned above it.
+    await pinned.nth(3).click();
+    await expect(pinned).toHaveCount(3);
+    const gap = await view.evaluate((el) => el.querySelector<HTMLElement>('[data-line="200"]')!.offsetTop - el.scrollTop);
+    const rowHeight = await view.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+    expect(Math.abs(gap - 3 * rowHeight)).toBeLessThan(2);
+
+    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice']).analyze();
+    expect(violations.map((v) => v.id)).toEqual([]);
+
+    // Off: nothing pinned, and the choice is remembered.
+    const toggle = page.getByRole('switch', { name: 'Sticky parents' });
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await toggle.click();
+    await expect(pinned).toHaveCount(0);
+    await expect(page).toHaveURL(/[?&]sticky=0/);
+    await open(page, '/json-formatter');
+    await expect(page.getByRole('switch', { name: 'Sticky parents' })).toHaveAttribute('aria-checked', 'false');
   });
 
   for (const colorScheme of ['light', 'dark'] as const) {

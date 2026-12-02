@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildJsonLines, tokenizeLine, visibleLineIndexes, foldableLines, findMatches, enclosingFolds, extractValue,
+  stickyLines, NO_STICKY, type JsonLine, type StickyGeometry,
 } from './json-lines';
 
 const SAMPLE = {
@@ -156,5 +157,95 @@ describe('extractValue', () => {
   it('returns null for closing lines and non-JSON', () => {
     expect(extractValue(lines, lines[at('"owner"')].foldEnd)).toBeNull();
     expect(extractValue(buildJsonLines('nope'), 0)).toBeNull();
+  });
+});
+
+describe('stickyLines', () => {
+  // 0 {                 9   "items": [        18       "id": 2,
+  // 1   "name": "x",    10    {               19       "tags": [
+  // 2   "owner": {      11      "id": 1,      20         "c"
+  // 3     "login": …,   12      "tags": [     21       ]
+  // 4     "plan": {     13        "a",        22     }
+  // 5       "tier": …,  14        "b"         23   ],
+  // 6       "seats": 5  15      ]             24   "end": true
+  // 7     }             16    },              25 }
+  // 8   },              17    {
+  const lines = buildJsonLines(JSON.stringify({
+    name: 'x',
+    owner: { login: 'octo', plan: { tier: 'pro', seats: 5 } },
+    items: [{ id: 1, tags: ['a', 'b'] }, { id: 2, tags: ['c'] }],
+    end: true,
+  }, null, 2));
+  const H = 20;
+
+  /** Every visible line drawn H pixels tall, one after another. */
+  function uniform(all: JsonLine[], collapsed: ReadonlySet<number>): StickyGeometry {
+    const visible = visibleLineIndexes(all, collapsed);
+    const pos = new Map(visible.map((line, k) => [line, k] as const));
+    return {
+      rowAt: (y) => {
+        const k = Math.floor(y / H);
+        return k >= 0 && k < visible.length ? visible[k] : -1;
+      },
+      top: (line) => (pos.has(line) ? pos.get(line)! * H : Infinity),
+      bottom: (line) => (pos.has(line) ? (pos.get(line)! + 1) * H : Infinity),
+    };
+  }
+  const sticky = (scrollTop: number, max = 5, collapsed: ReadonlySet<number> = new Set()) =>
+    stickyLines(lines, uniform(lines, collapsed), collapsed, scrollTop, H, max);
+
+  it('matches the layout in the comment', () => {
+    expect(lines).toHaveLength(26);
+    expect(lines[4].text.trim()).toBe('"plan": {');
+    expect(lines[17].text.trim()).toBe('{');
+  });
+
+  it('pins nothing at the top and never pins the root', () => {
+    expect(sticky(0)).toBe(NO_STICKY);
+    expect(sticky(20)).toBe(NO_STICKY);
+    // "owner" exactly at the top is visible itself.
+    expect(sticky(40)).toBe(NO_STICKY);
+  });
+
+  it('pins a block once its opening line scrolls under the top', () => {
+    expect(sticky(50)).toEqual({ lines: [2], offset: 0 });
+  });
+
+  it('pins nested blocks outermost first', () => {
+    expect(sticky(100)).toEqual({ lines: [2, 4], offset: 0 });
+    expect(sticky(250)).toEqual({ lines: [9, 10, 12], offset: 0 });
+  });
+
+  it('keeps the outermost lines when limited', () => {
+    expect(sticky(250, 2)).toEqual({ lines: [9, 10], offset: 0 });
+    expect(sticky(250, 0)).toBe(NO_STICKY);
+  });
+
+  it("pushes a pinned line up when its block's closing line reaches it", () => {
+    // "plan" closes on line 7 (140–160); slot 1 is 145–165.
+    expect(sticky(125)).toEqual({ lines: [2, 4], offset: -5 });
+    // Once the closing line has passed the slot, the block is no longer pinned.
+    expect(sticky(150)).toEqual({ lines: [2], offset: 0 });
+    expect(sticky(165)).toEqual({ lines: [2], offset: -5 });
+    // "items" is at the top and visible itself.
+    expect(sticky(180)).toBe(NO_STICKY);
+  });
+
+  it('does not push for closing lines that are not drawn', () => {
+    const far: StickyGeometry = { ...uniform(lines, new Set()), bottom: () => Infinity };
+    expect(stickyLines(lines, far, new Set(), 125, H, 5)).toEqual({ lines: [2, 4], offset: 0 });
+  });
+
+  it('never pins a folded block', () => {
+    // With the first item folded, line 10 is one row and line 17 follows it.
+    const folded = new Set([10]);
+    expect(sticky(205, 5, folded)).toEqual({ lines: [9, 17], offset: 0 });
+  });
+
+  it('records the array index of each element', () => {
+    expect(lines[10].childIndex).toBe(0);
+    expect(lines[17].childIndex).toBe(1);
+    expect(lines[14].childIndex).toBe(1);
+    expect(lines[0].childIndex).toBe(-1);
   });
 });
