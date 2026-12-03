@@ -52,7 +52,7 @@ Everything runs in the browser. The app works like a small IDE:
 | JWT Decoder | `/jwt-decoder` | Decode JWTs, show expiry, verify HS/RS/PS/ES signatures with a secret or public key |
 | Unix Timestamp Converter | `/timestamp-converter` | Epoch (s/ms/µs/ns) ↔ ISO 8601, RFC 2822 and any time zone, with a live clock |
 | Hash Generator | `/hash-generator` | MD5, SHA-1/256/384/512, CRC32 and HMAC for text or files, with checksum comparison |
-| Regex Tester | `/regex-tester` | Live match highlighting, capture/named groups, replace preview, presets and cheat sheet |
+| Regex Tester | `/regex-tester` | Colour-coded pattern with a plain-English explanation, live match and group highlighting, match details, replace, list/export (CSV, JSON), unit tests, code for 7 languages, presets and quick reference |
 | YAML ↔ JSON | `/yaml-json` | Two-way conversion with anchors, merge keys, multi-document streams and error locations |
 | JSON to Types | `/json-to-types` | TypeScript, Go, Java, Kotlin, Python and Rust types from sample JSON (optional/nullable detection) |
 | Text Diff | `/text-diff` | Side-by-side / inline diff with word or character highlights, ignore options and unified patch |
