@@ -46,6 +46,21 @@
   --color-code-bool: #8250df;
   --color-code-null: #57606a;
 
+  /* Regex Tester: pattern syntax (>= 4.5:1 on every surface), capture groups 1-4
+     (repeating), and the two alternating match tints in the test string. */
+  --color-rx-g1: #0550ae;
+  --color-rx-g2: #116329;
+  --color-rx-g3: #6639ba;
+  --color-rx-g4: #953800;
+  --color-rx-class: #8a5300;
+  --color-rx-quant: #0369a1;
+  --color-rx-escape: #0f766e;
+  --color-rx-anchor: #be185d;
+  --color-rx-backref: #6d28d9;
+  --color-rx-match-a: rgb(59 130 246 / 0.22);
+  --color-rx-match-b: rgb(20 184 166 / 0.25);
+  --color-rx-match-active: rgb(245 158 11 / 0.4);
+
   --font-sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 
@@ -132,6 +147,19 @@
   --color-code-number: #ffa657;
   --color-code-bool: #d2a8ff;
   --color-code-null: #8b949e;
+
+  --color-rx-g1: #79b8ff;
+  --color-rx-g2: #7ee787;
+  --color-rx-g3: #d2a8ff;
+  --color-rx-g4: #ffa657;
+  --color-rx-class: #e3b341;
+  --color-rx-quant: #67c8ff;
+  --color-rx-escape: #5eead4;
+  --color-rx-anchor: #f778ba;
+  --color-rx-backref: #c4b5fd;
+  --color-rx-match-a: rgb(59 130 246 / 0.32);
+  --color-rx-match-b: rgb(20 184 166 / 0.3);
+  --color-rx-match-active: rgb(245 158 11 / 0.38);
 
   --shadow-xs: none;
   --shadow-soft: none;

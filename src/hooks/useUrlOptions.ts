@@ -11,6 +11,8 @@ interface UrlOptionsConfig<S extends OptionSchema> {
   persist?: Partial<Record<keyof S, string>>;
   /** Retired parameters removed from the URL on load (e.g. an option that no longer exists). */
   drop?: readonly string[];
+  /** Maps retired parameters to current values on load (applied before `drop`). */
+  migrate?: (params: URLSearchParams) => Partial<OptionValues<S>>;
 }
 
 function readStored(key: string): unknown {
@@ -33,7 +35,7 @@ export default function useUrlOptions<S extends OptionSchema>(schema: S, config:
   const [values, setValues] = useState<OptionValues<S>>(() => {
     const stored: Partial<Record<keyof S, unknown>> = {};
     for (const [field, key] of Object.entries(persist) as [keyof S, string][]) stored[field] = readStored(key);
-    return parseOptions(schema, searchParams, stored);
+    return { ...parseOptions(schema, searchParams, stored), ...config.migrate?.(searchParams) };
   });
 
   // Write to the URL after render, keeping params owned by others (e.g. ?tab).

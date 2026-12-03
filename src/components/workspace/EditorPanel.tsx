@@ -1,7 +1,8 @@
-import { useId, useMemo, useRef, useState, type ReactNode, type TextareaHTMLAttributes } from 'react';
+import { useId, useMemo, useRef, useState, type DragEvent, type ReactNode, type Ref, type TextareaHTMLAttributes } from 'react';
 import { toast } from 'sonner';
 import { Clipboard, Eraser, FileUp, Sparkles } from 'lucide-react';
 import Panel from './Panel';
+import HighlightTextarea, { type HighlightRange } from './HighlightTextarea';
 import { formatBytes } from '@lib/image-utils';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -26,7 +27,12 @@ interface EditorPanelProps {
   /** Classes for the textarea (e.g. a min-height in page layouts). */
   textareaClassName?: string;
   textareaProps?: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange' | 'placeholder'>;
+  textareaRef?: Ref<HTMLTextAreaElement>;
   hidePaste?: boolean;
+  /** Ranges painted behind the text (e.g. regex matches); see HighlightTextarea. */
+  highlights?: HighlightRange[];
+  /** With `highlights`: scrolls the range starting at this offset into view. */
+  reveal?: { start: number; nonce: number } | null;
 }
 
 export function textCounts(value: string) {
@@ -43,7 +49,7 @@ const action =
 /** Monospace input editor with Paste / Open file / Sample / Clear and live counts. */
 export default function EditorPanel({
   label, value, onChange, placeholder, sample, fileAccept, onFile, maxFileBytes = MAX_FILE_BYTES,
-  actions, status, className = '', textareaClassName = '', textareaProps, hidePaste = false,
+  actions, status, className = '', textareaClassName = '', textareaProps, textareaRef, hidePaste = false, highlights, reveal,
 }: EditorPanelProps) {
   const id = useId();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -71,6 +77,16 @@ export default function EditorPanel({
       toast.error('Clipboard access was blocked. Paste with Ctrl+V instead.');
     }
   };
+
+  const dropProps = fileAccept !== undefined ? {
+    onDragOver: (e: DragEvent<HTMLTextAreaElement>) => { e.preventDefault(); setDragging(true); },
+    onDragLeave: () => setDragging(false),
+    onDrop: (e: DragEvent<HTMLTextAreaElement>) => {
+      e.preventDefault();
+      setDragging(false);
+      readFile(e.dataTransfer.files?.[0]);
+    },
+  } : {};
 
   return (
     <Panel
@@ -121,26 +137,37 @@ export default function EditorPanel({
         </>
       }
     >
-      <textarea
-        id={id}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        spellCheck={false}
-        autoCapitalize="off"
-        autoComplete="off"
-        autoCorrect="off"
-        onDragOver={fileAccept !== undefined ? (e) => { e.preventDefault(); setDragging(true); } : undefined}
-        onDragLeave={() => setDragging(false)}
-        onDrop={fileAccept !== undefined ? (e) => {
-          e.preventDefault();
-          setDragging(false);
-          readFile(e.dataTransfer.files?.[0]);
-        } : undefined}
-        className={`flex-1 w-full min-h-56 p-3 resize-none bg-surface-alt font-mono text-[13px] leading-relaxed text-text
-          placeholder:text-text-muted focus:outline-none [tab-size:2] ${textareaClassName}`}
-        {...textareaProps}
-      />
+      {highlights ? (
+        <HighlightTextarea
+          id={id}
+          ref={textareaRef}
+          value={value}
+          onChange={onChange}
+          ranges={highlights}
+          reveal={reveal}
+          placeholder={placeholder}
+          {...dropProps}
+          wrapperClassName="flex-1 bg-surface-alt"
+          className={`min-h-56 p-3 font-mono text-[13px] leading-relaxed placeholder:text-text-muted [tab-size:2] ${textareaClassName}`}
+          {...textareaProps}
+        />
+      ) : (
+        <textarea
+          id={id}
+          ref={textareaRef}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoComplete="off"
+          autoCorrect="off"
+          {...dropProps}
+          className={`flex-1 w-full min-h-56 p-3 resize-none bg-surface-alt font-mono text-[13px] leading-relaxed text-text
+            placeholder:text-text-muted focus:outline-none [tab-size:2] ${textareaClassName}`}
+          {...textareaProps}
+        />
+      )}
     </Panel>
   );
 }

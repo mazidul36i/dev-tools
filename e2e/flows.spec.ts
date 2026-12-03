@@ -314,3 +314,131 @@ test.describe('mobile navigation', () => {
     await expect(page.locator('dialog[open]')).toHaveCount(0);
   });
 });
+
+test.describe('Regex Tester', () => {
+  const rx = (pattern: string, query = '') => `/regex-tester?p=${encodeURIComponent(pattern)}${query}`;
+  const modeButton = (page: Page, name: string) => page.getByRole('group', { name: 'Mode' }).getByRole('button', { name });
+  const sideButton = (page: Page, name: string) => page.getByRole('group', { name: 'Details' }).getByRole('button', { name });
+
+  test('typing a pattern updates the matches, and hovering the explanation marks the pattern', async ({ page }) => {
+    await open(page, '/regex-tester');
+    await page.locator('#regex-pattern').fill('\\d{4}');
+    await expect(page.getByText(/^3 matches · /)).toBeVisible();
+    const explanation = page.getByRole('list', { name: 'Explanation' });
+    await expect(explanation).toContainText('matches a digit');
+
+    await explanation.locator('[data-node]').filter({ hasText: 'exactly 4 times' }).hover();
+    const backdrop = page.locator('#regex-pattern').locator('xpath=preceding-sibling::div[@aria-hidden="true"]');
+    await expect(backdrop.locator('.bg-rx-match-a')).toHaveText('{4}');
+  });
+
+  test('Replace, List (CSV) and Tests modes', async ({ page }) => {
+    await open(page, rx('(\\d{4})-(\\d{2})-(\\d{2})', '&f=g'));
+
+    await modeButton(page, 'Replace').click();
+    await expect(page).toHaveURL(/[?&]mode=replace/);
+    await page.getByLabel('Replace with').fill('$3/$2/$1');
+    await expect(page.getByLabel('Replace result')).toHaveValue(/15\/03\/2024, 02\/11\/2024 and 20\/01\/2025/);
+
+    await modeButton(page, 'List').click();
+    await page.getByRole('group', { name: 'List format' }).getByRole('button', { name: 'CSV' }).click();
+    await expect(page.getByLabel('List output')).toHaveValue(
+      'match,index,end,group1,group2,group3\n2024-03-15,71,81,2024,03,15\n2024-11-02,83,93,2024,11,02\n2025-01-20,98,108,2025,01,20',
+    );
+
+    await modeButton(page, 'Tests').click();
+    await page.getByRole('button', { name: 'Add test', exact: true }).click();
+    await page.getByLabel('Test 1 text').fill('2024-01-02');
+    await page.getByLabel('Test 1 expectation').selectOption('full');
+    await page.getByRole('button', { name: 'Add test', exact: true }).click();
+    await page.getByLabel('Test 2 text').fill('no date here');
+    await expect(page.getByRole('img', { name: 'Passing' })).toHaveCount(1);
+    await expect(page.getByRole('img', { name: 'Failing' })).toHaveCount(1);
+    await expect(page.getByText('1/2 passing')).toBeVisible();
+  });
+
+  test('the quick reference inserts at the caret and toggles flags', async ({ page }) => {
+    await open(page, rx('ab', '&side=ref'));
+    const pattern = page.locator('#regex-pattern');
+    await pattern.focus();
+    await pattern.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(1, 1));
+    await page.getByRole('button', { name: /^\\d Digit/ }).click();
+    await expect(pattern).toHaveValue('a\\db');
+    await expect(pattern).toBeFocused();
+
+    const multiline = page.getByRole('button', { name: /^m multiline:/ });
+    await multiline.click();
+    await expect(multiline).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).toHaveURL(/[?&]f=gim(&|$)/);
+  });
+
+  test('Match info selects a match in the test string', async ({ page }) => {
+    await open(page, '/regex-tester?side=info');
+    await page.getByRole('list', { name: 'Matches' }).getByRole('button', { name: /^Match 2/ }).click();
+    await expect(page.getByText('Ln 1, Col 38 · Match 2 of 2')).toBeVisible();
+    const selection = await page.getByLabel('Test string', { exact: true }).evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd));
+    expect(selection).toBe('sales@example.org');
+  });
+
+  test('a share link restores the test string and tests', async ({ page, browser }) => {
+    await open(page, rx('^\\d+$', '&f=&mode=tests'));
+    await page.getByLabel('Test string', { exact: true }).fill('12345');
+    await page.getByRole('button', { name: 'Add test', exact: true }).click();
+    await page.getByLabel('Test 1 text').fill('abc');
+    await page.getByLabel('Test 1 expectation').selectOption('no-match');
+    await page.getByRole('button', { name: /^Share/ }).click();
+    await expect.poll(() => clipboard(page)).toMatch(/#s=1\./);
+    const link = await clipboard(page);
+
+    const other = await (await browser.newContext()).newPage();
+    await open(other, link);
+    await expect(other.getByLabel('Test string', { exact: true })).toHaveValue('12345');
+    await expect(other.getByLabel('Test 1 text')).toHaveValue('abc');
+    await expect(other.getByLabel('Test 1 expectation')).toHaveValue('no-match');
+    await expect(other.getByText('1/1 passing')).toBeVisible();
+    await expect(other).not.toHaveURL(/#s=/);
+  });
+
+  test('a runaway pattern is stopped, and the tool recovers', async ({ page }) => {
+    await open(page, rx('(a+)+$', '&f='));
+    await page.getByLabel('Test string', { exact: true }).fill(`${'a'.repeat(40)}b`);
+    await expect(page.getByRole('alert')).toContainText('Stopped after 2s', { timeout: 6000 });
+    await page.locator('#regex-pattern').fill('a+');
+    await expect(page.getByText(/^1 match · /)).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('old ?tab=replace links open Replace mode', async ({ page }) => {
+    await open(page, '/regex-tester?tab=replace');
+    await expect(modeButton(page, 'Replace')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).toHaveURL(/[?&]mode=replace/);
+    await expect(page).not.toHaveURL(/[?&]tab=/);
+  });
+
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`no accessibility violations in each mode and tab (${colorScheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+      const scan = async (label: string) => {
+        // Let colour transitions on the buttons just clicked finish first.
+        await page.waitForTimeout(300);
+        const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+        const summary = violations.flatMap((v) => v.nodes.map((n) => `${label} ${v.id}: ${n.target.join(' ')}`));
+        expect(summary).toEqual([]);
+      };
+      await open(page, rx('(?<year>\\d{4})-(\\d{2})', '&f=g&mode=replace&side=info'));
+      await expect(page.getByRole('list', { name: 'Matches' })).toBeVisible();
+      await scan('replace/info');
+      await modeButton(page, 'List').click();
+      await sideButton(page, 'Reference').click();
+      await scan('list/ref');
+      await modeButton(page, 'Tests').click();
+      await page.getByRole('button', { name: 'Add test string' }).click();
+      await sideButton(page, 'Code').click();
+      await expect(page.getByText('1/1 passing')).toBeVisible();
+      await scan('tests/code');
+      await page.locator('#regex-pattern').fill('(a[b');
+      await expect(page.getByText('Invalid pattern').first()).toBeVisible();
+      await scan('error');
+    });
+  }
+});

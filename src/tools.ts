@@ -166,10 +166,10 @@ export const tools: ToolDefinition[] = [
   {
     slug: 'regex-tester',
     title: 'Regex Tester',
-    desc: 'Test JavaScript regular expressions with live highlighting, capture groups and replace preview',
+    desc: 'Test and understand JavaScript regular expressions: live highlighting, explanation, replace, list, unit tests and code',
     icon: Regex, color: 'text-red-500', bg: 'bg-red-100 dark:bg-red-900/30',
     category: 'Text',
-    keywords: ['regular expression', 'regexp', 'pattern', 'match', 'replace', 'capture group'],
+    keywords: ['regular expression', 'regexp', 'pattern', 'match', 'replace', 'capture group', 'explain', 'extract', 'code generator'],
     component: lazy(() => import('@pages/tools/regex-tester/RegexTesterPage')),
   },
   {
